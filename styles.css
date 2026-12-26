@@ -975,7 +975,7 @@
                 flex: 0 0 auto;
                 min-height: 260px;
                 justify-content: safe center;
-                padding: 12px 0;
+                padding: 12px;
             }
 
             .bottom-panel {

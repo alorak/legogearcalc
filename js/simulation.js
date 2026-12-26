@@ -1275,7 +1275,7 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
             isRunning = true;
             document.getElementById('toggleRun').innerHTML = `
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
-                Durdur
+                <span class="en-content">Stop</span><span class="tr-content">Durdur</span>
             `;
 
             lastFrameTime = performance.now();
@@ -1291,7 +1291,7 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
             isRunning = false;
             document.getElementById('toggleRun').innerHTML = `
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-                Çalıştır
+                <span class="en-content">Run</span><span class="tr-content">Çalıştır</span>
             `;
             cancelAnimationFrame(animationFrameId);
 
