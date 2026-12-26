@@ -49,12 +49,17 @@
         ];
 
         const GEAR_GEOMETRY = Object.freeze({
-            MESH_DISTANCE_TOLERANCE_STUDS: 0.065,
+            // 0.2 mm. Real module-1 LEGO teeth jam when closer and skip when farther.
+            MESH_DISTANCE_TOLERANCE_STUDS: 0.025,
             TOOTH_PHASE_TOLERANCE_CYCLES: 0.06,
             GEAR_ADDENDUM_STUDS: 0.125,
             BUSH_COLLISION_RADIUS_STUDS: 0.46,
             COLLISION_CLEARANCE_STUDS: 0.015
         });
+
+        // Nominal motor speed at the 1x slider setting. The on-screen animation is slowed
+        // down for readability; RPM figures always use this value.
+        const MOTOR_BASE_RPM = 300;
 
         const MESH_DISTANCE_TOLERANCE_STUDS = GEAR_GEOMETRY.MESH_DISTANCE_TOLERANCE_STUDS;
         const TOOTH_PHASE_TOLERANCE_CYCLES = GEAR_GEOMETRY.TOOTH_PHASE_TOLERANCE_CYCLES;

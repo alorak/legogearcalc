@@ -62,9 +62,12 @@ function classifyGearPair(itemA, itemB) {
         };
     }
 
+    // Teeth reach each other but the axle distance is off: closer jams the teeth,
+    // farther leaves them skipping. Either way it is not a working mesh.
     if (distanceError < -MESH_DISTANCE_TOLERANCE_STUDS) {
         return {
             type: 'collision',
+            misaligned: true,
             actualDistance,
             requiredDistance: pitchDistance,
             distanceError
@@ -75,8 +78,9 @@ function classifyGearPair(itemA, itemB) {
     if (actualDistance < outerDistance - COLLISION_CLEARANCE_STUDS) {
         return {
             type: 'collision',
+            misaligned: true,
             actualDistance,
-            requiredDistance: outerDistance,
+            requiredDistance: pitchDistance,
             distanceError
         };
     }
@@ -255,70 +259,131 @@ function analyzeGearNetworkForItems(allGears) {
     };
 }
 
+function signedCircularDelta(target, value, period) {
+    let delta = normalizeModulo(target - value, period);
+    if (delta > period / 2) delta -= period;
+    return delta;
+}
+
+function circularMeanAngle(angles, period) {
+    const radians = angles.map(angle => (angle / period) * Math.PI * 2);
+    const x = radians.reduce((sum, angle) => sum + Math.cos(angle), 0);
+    const y = radians.reduce((sum, angle) => sum + Math.sin(angle), 0);
+    if (Math.hypot(x, y) < 1e-6) return null;
+    return normalizeModulo(Math.atan2(y, x) / (Math.PI * 2) * period, period);
+}
+
+// Connected axle groups of the current board. Every group can be turned as a whole
+// (kinematically, along its gear ratios) without breaking any mesh inside it.
+function getBoardAxleComponents() {
+    const graph = analyzeGearNetworkForItems(collectBoardGearItems()).ratioGraph;
+    return {
+        componentOf(key) {
+            return graph.componentByNode.has(key) ? `c${graph.componentByNode.get(key)}` : `solo:${key}`;
+        },
+        potentialOf(key) {
+            return graph.potentials.has(key) ? graph.potentials.get(key) : 1;
+        },
+        membersOf(component, anchorKey) {
+            if (component.startsWith('solo:')) return [anchorKey];
+            const members = [];
+            graph.componentByNode.forEach((value, key) => {
+                if (`c${value}` === component) members.push(key);
+            });
+            return members;
+        }
+    };
+}
+
 function solveCandidateGearAngle(candidate, meshNeighbors) {
     if (!isToothedGear(candidate.gear)) {
-        return { ok: true, angle: 0 };
+        return { ok: true, angle: 0, rotations: [] };
     }
 
     const pitch = getToothPitchDegrees(candidate.gear);
+    const tolerance = pitch * TOOTH_PHASE_TOLERANCE_CYCLES;
     const stackHead = boardState[candidate.beamIndex]
         ? boardState[candidate.beamIndex][candidate.holeIndex]
         : null;
     const axleAngle = stackHead ? getAxleAngle(candidate.beamIndex, candidate.holeIndex) : null;
 
-    const requestedAngles = meshNeighbors.map(neighbor => {
+    if (meshNeighbors.length === 0) {
+        return { ok: true, angle: axleAngle !== null ? axleAngle : 0, rotations: [] };
+    }
+
+    const components = getBoardAxleComponents();
+    const candidateComponent = axleAngle !== null
+        ? components.componentOf(axleKey(candidate.beamIndex, candidate.holeIndex))
+        : null;
+
+    // Group the candidate angles each neighbor asks for by the neighbor's axle group.
+    const groups = new Map();
+    meshNeighbors.forEach(neighbor => {
         const candidateToNeighbor = contactAngleDegrees(candidate, neighbor);
-        const neighborContactAngle = candidateToNeighbor + 180;
-        const neighborPhase = toothPhaseAtContact(neighbor, neighborContactAngle);
+        const neighborPhase = toothPhaseAtContact(neighbor, candidateToNeighbor + 180);
         const targetCandidatePhase = normalizeModulo(0.5 - neighborPhase, 1);
-        return normalizeModulo(candidateToNeighbor - targetCandidatePhase * pitch, pitch);
+        const requested = normalizeModulo(candidateToNeighbor - targetCandidatePhase * pitch, pitch);
+        const key = axleKey(neighbor.beamIndex, neighbor.holeIndex);
+        const component = components.componentOf(key);
+        if (!groups.has(component)) groups.set(component, []);
+        groups.get(component).push({ neighbor, key, requested });
     });
 
-    if (axleAngle !== null) {
-        const axlePhaseAngle = normalizeModulo(axleAngle, pitch);
-        const conflictsWithAxle = requestedAngles.some(angle =>
-            circularDistance(angle, axlePhaseAngle, pitch) > pitch * TOOTH_PHASE_TOLERANCE_CYCLES
-        );
-
-        if (conflictsWithAxle) {
+    // Inside one group the requests move together, so they must already agree.
+    const groupMeans = new Map();
+    for (const [component, entries] of groups.entries()) {
+        const mean = circularMeanAngle(entries.map(entry => entry.requested), pitch);
+        if (mean === null || entries.some(entry => circularDistance(entry.requested, mean, pitch) > tolerance)) {
             return { ok: false, reason: 'phase-conflict' };
         }
+        groupMeans.set(component, mean);
+    }
 
-        candidate.gear.angle = axleAngle;
-        const phaseConflict = meshNeighbors.some(neighbor =>
-            gearPairPhaseErrorCycles(candidate, neighbor) > TOOTH_PHASE_TOLERANCE_CYCLES
+    let targetAngle;
+    if (axleAngle !== null) {
+        // The gear sits on an existing axle: it takes that axle's angle. Neighbors that are
+        // rigidly linked to this axle must already fit; every other group is turned to fit.
+        targetAngle = axleAngle;
+        if (groupMeans.has(candidateComponent) &&
+            circularDistance(groupMeans.get(candidateComponent), normalizeModulo(axleAngle, pitch), pitch) > tolerance) {
+            return { ok: false, reason: 'phase-conflict' };
+        }
+    } else {
+        targetAngle = groupMeans.values().next().value;
+    }
+
+    const rotations = [];
+    for (const [component, entries] of groups.entries()) {
+        if (component === candidateComponent) continue;
+        const shift = signedCircularDelta(targetAngle, groupMeans.get(component), pitch);
+        if (Math.abs(shift) < 1e-9) continue;
+
+        // Turning the anchor axle by delta moves the angle it asks of the candidate by
+        // -delta * T_neighbor / T_candidate.
+        const anchor = entries[0];
+        const anchorDelta = -shift * candidate.gear.teeth / anchor.neighbor.gear.teeth;
+        const anchorPotential = components.potentialOf(anchor.key);
+        components.membersOf(component, anchor.key).forEach(key => {
+            const [beamIndex, holeIndex] = key.split('_').map(Number);
+            rotations.push({
+                beamIndex,
+                holeIndex,
+                delta: anchorDelta * components.potentialOf(key) / anchorPotential
+            });
+        });
+    }
+
+    return { ok: true, angle: targetAngle, rotations };
+}
+
+function applyAxleRotations(rotations) {
+    (rotations || []).forEach(rotation => {
+        setAxleAngle(
+            rotation.beamIndex,
+            rotation.holeIndex,
+            getAxleAngle(rotation.beamIndex, rotation.holeIndex) + rotation.delta
         );
-        return phaseConflict
-            ? { ok: false, reason: 'phase-conflict' }
-            : { ok: true, angle: axleAngle };
-    }
-
-    if (requestedAngles.length === 0) {
-        return { ok: true, angle: 0 };
-    }
-
-    const radians = requestedAngles.map(angle => (angle / pitch) * Math.PI * 2);
-    const x = radians.reduce((sum, angle) => sum + Math.cos(angle), 0);
-    const y = radians.reduce((sum, angle) => sum + Math.sin(angle), 0);
-    if (Math.hypot(x, y) < 1e-6) {
-        return { ok: false, reason: 'phase-conflict' };
-    }
-
-    const meanAngle = normalizeModulo(Math.atan2(y, x) / (Math.PI * 2) * pitch, pitch);
-    const hasConstraintConflict = requestedAngles.some(angle =>
-        circularDistance(angle, meanAngle, pitch) > pitch * TOOTH_PHASE_TOLERANCE_CYCLES
-    );
-    if (hasConstraintConflict) {
-        return { ok: false, reason: 'phase-conflict' };
-    }
-
-    candidate.gear.angle = meanAngle;
-    const phaseConflict = meshNeighbors.some(neighbor =>
-        gearPairPhaseErrorCycles(candidate, neighbor) > TOOTH_PHASE_TOLERANCE_CYCLES
-    );
-    return phaseConflict
-        ? { ok: false, reason: 'phase-conflict' }
-        : { ok: true, angle: meanAngle };
+    });
 }
 
 function analyzeGearPlacement(beamIndex, holeIndex, gearTemplate, layer = 0) {
@@ -335,7 +400,7 @@ function analyzeGearPlacement(beamIndex, holeIndex, gearTemplate, layer = 0) {
         if (relation.type === 'collision') {
             return {
                 ok: false,
-                reason: 'collision',
+                reason: relation.misaligned ? 'misaligned-mesh' : 'collision',
                 neighbor,
                 relation
             };
@@ -350,9 +415,25 @@ function analyzeGearPlacement(beamIndex, holeIndex, gearTemplate, layer = 0) {
 
     candidateGear.angle = Number.isFinite(angleResult.angle) ? angleResult.angle : 0;
 
+    // Preview the turned neighbor groups, verify, then restore the board untouched.
+    const savedAngles = angleResult.rotations.map(rotation => ({
+        ...rotation,
+        angle: getAxleAngle(rotation.beamIndex, rotation.holeIndex)
+    }));
+    applyAxleRotations(angleResult.rotations);
+
+    const phaseConflict = meshNeighbors.some(neighbor =>
+        gearPairPhaseErrorCycles(candidate, neighbor) > TOOTH_PHASE_TOLERANCE_CYCLES
+    );
     const previewNetwork = analyzeGearNetworkForItems(
         collectBoardGearItems(candidate)
     );
+
+    savedAngles.forEach(saved => setAxleAngle(saved.beamIndex, saved.holeIndex, saved.angle));
+
+    if (phaseConflict) {
+        return { ok: false, reason: 'phase-conflict' };
+    }
     if (!previewNetwork.ratioGraph.ok) {
         return {
             ok: false,
@@ -360,10 +441,19 @@ function analyzeGearPlacement(beamIndex, holeIndex, gearTemplate, layer = 0) {
             ratioGraph: previewNetwork.ratioGraph
         };
     }
+    const touchesCandidate = connection =>
+        connection.layer === layer &&
+        ((connection.fromBeam === beamIndex && connection.from === holeIndex) ||
+            (connection.toBeam === beamIndex && connection.to === holeIndex));
+    if (previewNetwork.connections.some(connection =>
+        connection.type !== 'valid' && touchesCandidate(connection))) {
+        return { ok: false, reason: 'phase-conflict' };
+    }
 
     return {
         ok: true,
         angle: candidateGear.angle,
+        rotations: angleResult.rotations,
         meshNeighbors
     };
 }
@@ -375,6 +465,18 @@ function showPlacementRejection(result) {
         messageKey = 'placementPhaseConflict';
     } else if (result && result.reason === 'kinematic-conflict') {
         messageKey = 'kinematicConflict';
+    } else if (result && result.reason === 'misaligned-mesh' && result.relation) {
+        const relation = result.relation;
+        const errorMm = Math.abs(relation.distanceError) * LEGO_GEOMETRY.STUD_PITCH_MM;
+        const key = relation.distanceError < 0 ? 'placementMeshTooClose' : 'placementMeshTooFar';
+        showModal(
+            t(key,
+                (relation.actualDistance * LEGO_GEOMETRY.STUD_PITCH_MM).toFixed(1),
+                (relation.requiredDistance * LEGO_GEOMETRY.STUD_PITCH_MM).toFixed(1),
+                errorMm.toFixed(1)),
+            t('cannotPlacePart')
+        );
+        return;
     }
 
     showModal(t(messageKey), t('cannotPlacePart'));
@@ -400,7 +502,7 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
 
                 const btn = document.getElementById('motorModeBtn');
                 btn.classList.remove('active');
-                btn.innerHTML = '⚡ Motor Yerleştir';
+                btn.innerHTML = MOTOR_BUTTON_HTML;
 
                 renderBeam();
                 updateMotorInfoPanel();
@@ -470,6 +572,7 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
                     return;
                 }
 
+                applyAxleRotations(placement.rotations);
                 current.nextLayer = instantiatePlacedGear(
                     template,
                     beamIndex,
@@ -509,6 +612,7 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
                 return false;
             }
 
+            applyAxleRotations(placement.rotations);
             boardState[beamIndex][holeIndex] = instantiatePlacedGear(
                 gearTemplate,
                 beamIndex,
@@ -652,12 +756,14 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
             resetAllAxleVelocities();
             if (!motorPosition) return;
 
+            // Positive velocity = clockwise on screen.
+            const direction = motorDirection === -1 ? -1 : 1;
             const rootKey = axleKey(motorPosition.beamIndex, motorPosition.holeIndex);
             const rootPotential = graphAnalysis.potentials.get(rootKey);
 
             // A motor on an isolated axle still drives that axle.
             if (rootPotential === undefined) {
-                setAxleVelocity(motorPosition.beamIndex, motorPosition.holeIndex, 1);
+                setAxleVelocity(motorPosition.beamIndex, motorPosition.holeIndex, direction);
                 return;
             }
 
@@ -665,8 +771,36 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
             for (const [key, potential] of graphAnalysis.potentials.entries()) {
                 if (graphAnalysis.componentByNode.get(key) !== rootComponent) continue;
                 const [beamIndex, holeIndex] = key.split('_').map(Number);
-                setAxleVelocity(beamIndex, holeIndex, potential / rootPotential);
+                setAxleVelocity(beamIndex, holeIndex, direction * potential / rootPotential);
             }
+        }
+
+        // RPM of an axle for a relative velocity (motor axle = ±1) and the speed slider value.
+        function computeAxleRpm(velocity, speedMultiplier = 1) {
+            if (!Number.isFinite(velocity) || !Number.isFinite(speedMultiplier)) return 0;
+            return Math.abs(velocity) * speedMultiplier * MOTOR_BASE_RPM;
+        }
+
+        function getSpeedMultiplier() {
+            const slider = typeof document !== 'undefined' ? document.getElementById('speedSlider') : null;
+            const value = slider ? parseFloat(slider.value) : 1;
+            return Number.isFinite(value) && value > 0 ? value : 1;
+        }
+
+        // Speed, torque and direction of an axle relative to the motor axle (ideal, lossless gears).
+        function describeAxleMotion(velocity, motorVelocity) {
+            const base = Math.abs(motorVelocity);
+            if (!(base > 1e-9) || !Number.isFinite(velocity) || Math.abs(velocity) <= 1e-9) {
+                return { driven: false, speedRatio: 0, torqueRatio: null, degreesPerMotorTurn: 0, direction: null };
+            }
+            const speedRatio = Math.abs(velocity) / base;
+            return {
+                driven: true,
+                speedRatio,
+                torqueRatio: 1 / speedRatio,
+                degreesPerMotorTurn: 360 * speedRatio,
+                direction: velocity > 0 ? 'cw' : 'ccw'
+            };
         }
 
         function validateAndCalculate() {
@@ -1042,52 +1176,51 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
                 return;
             }
 
-            // Calculate report data from the motor axle, not a specific gear layer.
-            const motorAxleVelocity = motorPosition
-                ? Math.abs(getAxleVelocity(motorPosition.beamIndex, motorPosition.holeIndex))
-                : 0;
-            const baseVelocity = motorAxleVelocity > 0 ? motorAxleVelocity : 1;
+            // Report figures are relative to the motor axle, not a specific gear layer.
+            const motorAxleVelocity = getAxleVelocity(motorPosition.beamIndex, motorPosition.holeIndex);
+            const speedMultiplier = getSpeedMultiplier();
+            const cell = 'padding: 6px; border: 1px solid #e2e8f0; text-align: center;';
+            const headCell = 'padding: 8px; border: 1px solid #ccc;';
 
             let reportHtml = `
                 <div style="text-align: left; max-height: 400px; overflow-y: auto;">
                     <table style="width: 100%; border-collapse: collapse; font-size: 0.85rem;">
                         <thead>
                             <tr style="background: #0066cc; color: white;">
-                                <th style="padding: 8px; border: 1px solid #ccc;">${t("gear")}</th>
-                                <th style="padding: 8px; border: 1px solid #ccc;">Konum</th>
-                                <th style="padding: 8px; border: 1px solid #ccc;">Dönüş</th>
-                                <th style="padding: 8px; border: 1px solid #ccc;">Hız</th>
-                                <th style="padding: 8px; border: 1px solid #ccc;">Tork</th>
+                                <th style="${headCell}">${t('gear')}</th>
+                                <th style="${headCell}">${t('reportPosition')}</th>
+                                <th style="${headCell}">${t('reportTurn')}</th>
+                                <th style="${headCell}">${t('reportSpeed')}</th>
+                                <th style="${headCell}">${t('reportTorque')}</th>
                             </tr>
                         </thead>
                         <tbody>
             `;
 
             allGears.forEach(item => {
-                const speedRatio = baseVelocity > 0 ? Math.abs(item.velocity) / baseVelocity : 0;
-                const torqueRatio = speedRatio > 0 ? 1 / speedRatio : 0;
-                const rotation = 360 * speedRatio; // Degrees when motor does 360°
-                const direction = item.velocity >= 0 ? '↻' : '↺';
+                const motion = describeAxleMotion(item.velocity, motorAxleVelocity);
                 const isMotorClass = item.isMotorAxle ? 'background: #fef3c7;' : '';
+                const arrow = motion.direction === 'cw' ? '↻' : '↺';
+                const turnCell = motion.driven
+                    ? `${arrow} ${motion.degreesPerMotorTurn.toFixed(1)}°`
+                    : `<span style="color:#94a3b8;">${t('notDriven')}</span>`;
+                const speedCell = motion.driven
+                    ? `${motion.speedRatio.toFixed(2)}x<br><span style="color:#64748b; font-size:0.85em;">${Math.round(computeAxleRpm(item.velocity, speedMultiplier))} RPM</span>`
+                    : '—';
+                const torqueCell = motion.driven ? `${motion.torqueRatio.toFixed(2)}x` : '—';
 
                 reportHtml += `
                     <tr style="${isMotorClass}">
-                        <td style="padding: 6px; border: 1px solid #e2e8f0; text-align: center;">
+                        <td style="${cell}">
                             <span style="display: inline-block; width: 12px; height: 12px; background: ${item.gear.color}; border-radius: 50%; margin-right: 4px;"></span>
                             ${item.gear.teeth}T ${item.isMotorAxle ? '⚡' : ''}
                         </td>
-                        <td style="padding: 6px; border: 1px solid #e2e8f0; text-align: center;">
+                        <td style="${cell}">
                             K${item.beamIndex + 1} D${item.holeIndex + 1}${item.layer > 0 ? ' L' + (item.layer + 1) : ''}
                         </td>
-                        <td style="padding: 6px; border: 1px solid #e2e8f0; text-align: center;">
-                            ${direction} ${rotation.toFixed(1)}°
-                        </td>
-                        <td style="padding: 6px; border: 1px solid #e2e8f0; text-align: center;">
-                            ${speedRatio.toFixed(2)}x
-                        </td>
-                        <td style="padding: 6px; border: 1px solid #e2e8f0; text-align: center;">
-                            ${torqueRatio.toFixed(2)}x
-                        </td>
+                        <td style="${cell}">${turnCell}</td>
+                        <td style="${cell}">${speedCell}</td>
+                        <td style="${cell}">${torqueCell}</td>
                     </tr>
                 `;
             });
@@ -1096,16 +1229,14 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
                         </tbody>
                     </table>
                     <div style="margin-top: 15px; padding: 10px; background: #f0f9ff; border-radius: 8px; font-size: 0.8rem; color: #0369a1;">
-                        <strong>📊 Özet:</strong><br>
-                        Motor 1 tur (360°) döndüğünde yukarıdaki dönüşler gerçekleşir.<br>
-                        Hız = Dönüş hızı oranı (motor referans).<br>
-                        Tork = Güç çarpanı (hızın tersi).
+                        <strong>📊 ${t('reportSummaryTitle')}</strong><br>
+                        ${t('reportSummaryBody', Math.round(MOTOR_BASE_RPM * speedMultiplier))}
                     </div>
                 </div>
             `;
 
             // Show report in modal
-            showReportModal("1 Tur Raporu", reportHtml);
+            showReportModal(t('reportTitle'), reportHtml);
         }
 
         // Report modal function
@@ -1263,28 +1394,27 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
 
                 let dynamicRows = '';
                 if (isSpinning) {
-                    const directionText = item.velocity > 0 ? 'Saat Yönü' : 'Ters Yön';
-                    const directionIcon = item.velocity > 0 ? '↻' : '↺';
-                    const dirClass = item.velocity > 0 ? 'cw' : 'ccw';
-
-                    let speedRatio = '0.00';
-                    if (Math.abs(driverVelocity) > 0.001) {
-                        speedRatio = Math.abs(item.velocity / driverVelocity).toFixed(2);
-                    }
+                    const motion = describeAxleMotion(item.velocity, driverVelocity);
+                    const isCw = item.velocity > 0;
+                    const directionText = isCw ? t('directionCw') : t('directionCcw');
+                    const directionIcon = isCw ? '↻' : '↺';
+                    const dirClass = isCw ? 'cw' : 'ccw';
+                    const speedRatio = motion.driven ? motion.speedRatio.toFixed(2) : '0.00';
+                    const rpm = Math.round(computeAxleRpm(item.velocity, getSpeedMultiplier()));
 
                     dynamicRows = `
                         <div class="gear-stat-row">
-                            <span class="gear-stat-label">Yön:</span>
+                            <span class="gear-stat-label">${t('statDirection')}</span>
                             <span class="gear-stat-value ${dirClass}">
                                 <span class="rotation-indicator">${directionIcon}</span> ${directionText}
                             </span>
                         </div>
                         <div class="gear-stat-row">
-                            <span class="gear-stat-label">Hız:</span>
+                            <span class="gear-stat-label">${t('statSpeed')}</span>
                             <span class="gear-stat-value">
                                 ${speedRatio}x
                                 <span style="font-size: 0.8em; color: #64748b; margin-left: 4px;">
-                                    (${Math.round(Math.abs(item.velocity) * 300)} RPM)
+                                    (${rpm} RPM)
                                 </span>
                             </span>
                         </div>
@@ -1292,8 +1422,8 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
                 }
 
                 const role = hasMotor
-                    ? '⚡ Motor'
-                    : (isDriver ? '🔧 Sürücü' : '⚙️ Takipçi');
+                    ? '⚡ ' + t('roleMotor')
+                    : (isDriver ? '🔧 ' + t('roleDriver') : '⚙️ ' + t('roleFollower'));
 
                 html += `
                     <div class="gear-stat-card ${activeClass}" onclick="highlightGear('${item.visualId}')" style="cursor: pointer;">
@@ -1304,12 +1434,12 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
                         </div>
                         <div class="gear-stat-values">
                             <div class="gear-stat-row">
-                                <span class="gear-stat-label">Rol:</span>
+                                <span class="gear-stat-label">${t('statRole')}</span>
                                 <span class="gear-stat-value">${role}</span>
                             </div>
                             ${dynamicRows}
                             <div class="gear-stat-row">
-                                <span class="gear-stat-label">Açı:</span>
+                                <span class="gear-stat-label">${t('statAngle')}</span>
                                 <span class="gear-stat-value" id="${item.isVirtual ? `angle_pointer_${item.beamIndex}_${item.holeIndex}_L${item.layer}_P${item.pointerIndex}` : `angle_${item.beamIndex}_${item.holeIndex}_L${item.layer}`}">${Math.round(item.angle)}°</span>
                             </div>
                         </div>

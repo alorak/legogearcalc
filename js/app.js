@@ -80,6 +80,25 @@
         // Translation System
         const translations = {
             en: {
+                reportTitle: '1 Turn Report',
+                motorPositionText: 'Beam {0}, Hole {1}',
+                reportPosition: 'Position',
+                reportTurn: 'Turn',
+                reportSpeed: 'Speed',
+                reportTorque: 'Torque',
+                notDriven: 'Not driven',
+                reportSummaryTitle: 'Summary:',
+                reportSummaryBody: 'Turn = how far each gear turns while the motor makes one full turn (360°).<br>Speed = speed relative to the motor axle; RPM at the current setting (motor {0} RPM).<br>Torque = torque multiplier relative to the motor axle (inverse of speed, ideal gears without friction).',
+                directionCw: 'Clockwise',
+                directionCcw: 'Counter-clockwise',
+                statDirection: 'Direction:',
+                statSpeed: 'Speed:',
+                statRole: 'Role:',
+                statAngle: 'Angle:',
+                roleMotor: 'Motor',
+                roleDriver: 'Driver',
+                roleFollower: 'Follower',
+                speedLabel: '{0}x (motor {1} RPM)',
                 teeth: 'Teeth',
                 bore: 'Bore',
                 deleteGear: 'Delete Gear',
@@ -112,9 +131,30 @@
                 placementPhaseConflict: 'This gear cannot mesh with all neighboring gears at the same time. The tooth phases are incompatible.',
                 maxGearLayers: 'This axle already has the maximum of 2 gear layers.',
                 toothNeedsGear: 'Place a gear first, then add the Tooth pointer to that gear.',
-                kinematicConflict: 'This gear network contains a ratio cycle that cannot rotate consistently.'
+                kinematicConflict: 'This gear network contains a ratio cycle that cannot rotate consistently.',
+                placementMeshTooClose: 'These gears are too close to mesh: the axles are {0} mm apart, the teeth need {1} mm. At {2} mm too close the teeth would jam.',
+                placementMeshTooFar: 'These gears are too far apart to mesh well: the axles are {0} mm apart, the teeth need {1} mm. At {2} mm too far the teeth would skip.'
             },
             tr: {
+                reportTitle: '1 Tur Raporu',
+                motorPositionText: 'Kiriş {0}, Delik {1}',
+                reportPosition: 'Konum',
+                reportTurn: 'Dönüş',
+                reportSpeed: 'Hız',
+                reportTorque: 'Tork',
+                notDriven: 'Bağlı değil',
+                reportSummaryTitle: 'Özet:',
+                reportSummaryBody: 'Dönüş = motor 1 tam tur (360°) döndüğünde her dişlinin döndüğü açı.<br>Hız = motor aksına göre hız oranı; RPM şu anki ayarla (motor {0} RPM).<br>Tork = motor aksına göre tork çarpanı (hızın tersi, sürtünmesiz ideal dişli).',
+                directionCw: 'Saat Yönü',
+                directionCcw: 'Ters Yön',
+                statDirection: 'Yön:',
+                statSpeed: 'Hız:',
+                statRole: 'Rol:',
+                statAngle: 'Açı:',
+                roleMotor: 'Motor',
+                roleDriver: 'Sürücü',
+                roleFollower: 'Takipçi',
+                speedLabel: '{0}x (motor {1} RPM)',
                 teeth: 'Diş',
                 bore: 'Burç',
                 deleteGear: 'Dişli Sil',
@@ -147,7 +187,9 @@
                 placementPhaseConflict: 'Bu dişli tüm komşu dişlilerle aynı anda kavraşamaz. Diş fazları birbiriyle uyumsuz.',
                 maxGearLayers: 'Bu aks üzerinde en fazla 2 dişli katmanı kullanılabilir.',
                 toothNeedsGear: 'Önce bir dişli yerleştirin, ardından Tooth göstergesini o dişliye ekleyin.',
-                kinematicConflict: 'Bu dişli ağında aynı anda tutarlı şekilde dönemeyen bir oran döngüsü var.'
+                kinematicConflict: 'Bu dişli ağında aynı anda tutarlı şekilde dönemeyen bir oran döngüsü var.',
+                placementMeshTooClose: 'Bu dişliler kavramak için birbirine fazla yakın: akslar arası {0} mm, dişlerin ihtiyacı {1} mm. {2} mm fazla yakınlıkta dişler sıkışır.',
+                placementMeshTooFar: 'Bu dişliler düzgün kavramak için birbirine fazla uzak: akslar arası {0} mm, dişlerin ihtiyacı {1} mm. {2} mm fazla uzaklıkta dişler boşa kayar.'
             }
         };
 
@@ -165,10 +207,13 @@
         function setLang(lang) {
             currentLang = lang;
             document.body.className = 'lang-' + lang;
+            document.documentElement.lang = lang;
             document.querySelectorAll('.lang-btn').forEach(btn => btn.classList.remove('active'));
             const activeBtn = Array.from(document.querySelectorAll('.lang-btn')).find(b => b.innerText.toLowerCase() === lang);
             if (activeBtn) activeBtn.classList.add('active');
             localStorage.setItem('lego-lang', lang);
+            if (typeof updateSpeedLabel === 'function' && document.getElementById('speedLabel')) updateSpeedLabel();
+            if (motorPosition && typeof updateMotorInfoPanel === 'function') updateMotorInfoPanel();
         }
         const savedLang = localStorage.getItem('lego-lang') || 'en';
         currentLang = savedLang;

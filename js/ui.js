@@ -1,5 +1,8 @@
 // UI initialization and controls. Loaded after config.js.
 
+const MOTOR_BUTTON_HTML = '⚡ <span class="en-content">Add Motor</span><span class="tr-content">Motor Ekle</span>';
+const MOTOR_BUTTON_ACTIVE_HTML = '⚡ <span class="en-content">Add Motor (active)</span><span class="tr-content">Motor Ekle (aktif)</span>';
+
 // --- INIT ---
         function init() {
             syncGeometryCssVariables();
@@ -48,8 +51,11 @@
             const label = document.getElementById('speedLabel');
             if (slider && label) {
                 const val = parseFloat(slider.value);
-                const rpm = Math.round(val * 300);
-                label.textContent = `${val}x (${rpm} RPM)`;
+                const rpm = Math.round(val * MOTOR_BASE_RPM);
+                label.textContent = t('speedLabel', val, rpm);
+            }
+            if (typeof renderSimulationStats === 'function' && document.getElementById('statsGrid')) {
+                renderSimulationStats();
             }
         }
 
@@ -61,7 +67,7 @@
             if (motorPosition) {
                 motorInfo.style.display = 'block';
                 motorHelpText.style.display = 'none';
-                motorPositionLabel.textContent = `Kiriş ${motorPosition.beamIndex + 1}, Delik ${motorPosition.holeIndex + 1}`;
+                motorPositionLabel.textContent = t('motorPositionText', motorPosition.beamIndex + 1, motorPosition.holeIndex + 1);
             } else {
                 motorInfo.style.display = 'none';
                 motorHelpText.style.display = 'block';
@@ -74,6 +80,9 @@
             // Update button states
             document.getElementById('motorDirCW').classList.toggle('active', dir === 1);
             document.getElementById('motorDirCCW').classList.toggle('active', dir === -1);
+
+            // Re-solve so every axle (and a running animation) follows the new direction.
+            validateAndCalculate();
         }
 
         function clearBoard() {
@@ -194,11 +203,11 @@
 
             if (motorMode) {
                 btn.classList.add('active');
-                btn.innerHTML = '⚡ Motor Ekle (Aktif)';
+                btn.innerHTML = MOTOR_BUTTON_ACTIVE_HTML;
                 updateStatus('Motor modu aktif. Motor yerleştirmek istediğiniz deliğe tıklayın.');
             } else {
                 btn.classList.remove('active');
-                btn.innerHTML = '⚡ Motor Ekle';
+                btn.innerHTML = MOTOR_BUTTON_HTML;
                 updateStatus('Motor modu kapatıldı.');
             }
         }
