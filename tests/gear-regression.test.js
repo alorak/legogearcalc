@@ -265,6 +265,13 @@
         return result;
     }
 
+    // Same velocity solve as validateAndCalculate(), without the DOM rendering.
+    function solveVelocities() {
+        const network = analyzeGearNetworkForItems(collectBoardGearItems());
+        if (network.ratioGraph.ok) propagateMotorAxleVelocities(network.ratioGraph);
+        return network;
+    }
+
     function near(a, b, eps = 1e-9) {
         return Math.abs(a - b) <= eps;
     }
@@ -275,14 +282,14 @@
     placeChecked(0, 2, gear(24));
     motorPosition = { beamIndex: 0, holeIndex: 0 };
     motorDirection = 1;
-    validateAndCalculate();
+    solveVelocities();
     expect(
         'Clockwise motor: 8T axle +1, 24T axle -1/3',
         near(getAxleVelocity(0, 0), 1) && near(getAxleVelocity(0, 2), -1 / 3),
         getAxleVelocity(0, 0) + ' / ' + getAxleVelocity(0, 2)
     );
     motorDirection = -1;
-    validateAndCalculate();
+    solveVelocities();
     expect(
         'Counter-clockwise motor reverses every axle (8T -1, 24T +1/3)',
         near(getAxleVelocity(0, 0), -1) && near(getAxleVelocity(0, 2), 1 / 3),
@@ -298,7 +305,7 @@
     const bushPlacement = placeChecked(0, 5, bush());
     const fortyPlacement = placeChecked(0, 5, gear(40), 1);
     motorPosition = { beamIndex: 0, holeIndex: 0 };
-    validateAndCalculate();
+    solveVelocities();
     expect(
         'Compound 8:24 x 8:40 train gives +1/15 on the output axle',
         bushPlacement.ok && fortyPlacement.ok && near(getAxleVelocity(0, 5), 1 / 15),
