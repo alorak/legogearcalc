@@ -5,6 +5,10 @@ Open `gear-regression.html` in the deployed GitHub Pages site (or through any lo
 The page automatically runs a browser-level matrix covering:
 
 - 8T/8T half-tooth phase alignment,
+- free gear groups turned to fit instead of a false tooth-phase rejection,
+- motor direction, compound train ratios (8:24 x 8:40 = 1:15),
+- off-grid distances on stacked bricks that would jam or skip (0.2 mm tolerance),
+- RPM with the speed slider, speed/torque/turn figures, undriven gears,
 - Bush/gear physical collision rejection,
 - multi-neighbor tooth-phase conflicts,
 - vertical-spacing false-positive prevention,

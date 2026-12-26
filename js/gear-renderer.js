@@ -18,7 +18,7 @@
                             class="gear-part-image"
                             src="${rebrickableElementImage(gear.elementId)}"
                             alt="${alt}"
-                            loading="lazy"
+                            decoding="async"
                             decoding="async"
                             onerror="handlePaletteImageError(this, ${index})">
                     </div>
@@ -36,7 +36,7 @@
                             class="gear-part-image"
                             src="${rebrickableElementImage(TOOTH_PALETTE_ITEM.elementId)}"
                             alt="LEGO Technic Tooth element ${TOOTH_PALETTE_ITEM.elementId}"
-                            loading="lazy"
+                            decoding="async"
                             decoding="async"
                             onerror="handleToothPaletteImageError(this)">
                     </div>

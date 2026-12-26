@@ -468,10 +468,12 @@
         }
 
         /* Side View Panel (Top Right) */
+        /* In the page flow so it never covers the beam's right-hand holes. */
         .side-view-panel {
-            position: absolute;
-            top: 20px;
-            right: 20px;
+            position: relative;
+            align-self: flex-end;
+            margin: 16px 16px 0;
+            flex: 0 0 auto;
             width: 340px;
             background: rgba(255, 255, 255, 0.95);
             backdrop-filter: blur(4px);
@@ -914,17 +916,82 @@
             font-size: 1rem;
         }
 
+        /* Wide screens have room to float the top view beside the beam. */
+        @media (min-width: 1700px) {
+            .side-view-panel {
+                position: absolute;
+                top: 20px;
+                right: 20px;
+                margin: 0;
+            }
+        }
+
+        /* Narrow screens: stack sidebar above the board and let the page scroll. */
         @media (max-width: 900px) {
+            .container {
+                height: auto;
+                min-height: 100dvh;
+                overflow: visible;
+            }
+
             .main-grid {
-                grid-template-columns: 1fr;
+                flex-direction: column;
+                height: auto;
+            }
+
+            .sidebar {
+                width: 100%;
+                height: auto;
+                overflow: visible;
+                border-right: 0;
+                border-bottom: 1px solid #e2e8f0;
+                box-shadow: none;
+            }
+
+            .gears-card {
+                flex: 0 0 auto;
             }
 
             .gear-palette {
-                grid-template-columns: repeat(3, 1fr);
+                grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
             }
 
-            .stats-grid {
-                grid-template-columns: repeat(2, 1fr);
+            .motor-card {
+                margin-top: 0;
+            }
+
+            .canvas-area {
+                height: auto;
+                overflow: visible;
+            }
+
+            .side-view-panel {
+                align-self: stretch;
+                width: auto;
+                margin: 12px 12px 0;
+            }
+
+            .simulation-container {
+                flex: 0 0 auto;
+                min-height: 260px;
+                justify-content: safe center;
+                padding: 12px 0;
+            }
+
+            .bottom-panel {
+                padding: 12px;
+            }
+
+            .controls {
+                gap: 8px;
+            }
+
+            .controls .btn {
+                flex: 1 1 0;
+                justify-content: center;
+                white-space: nowrap;
+                padding-left: 10px;
+                padding-right: 10px;
             }
         }
 
