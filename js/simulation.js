@@ -1440,7 +1440,7 @@ function instantiatePlacedGear(gearTemplate, beamIndex, holeIndex, angle) {
                             ${dynamicRows}
                             <div class="gear-stat-row">
                                 <span class="gear-stat-label">${t('statAngle')}</span>
-                                <span class="gear-stat-value" id="${item.isVirtual ? `angle_pointer_${item.beamIndex}_${item.holeIndex}_L${item.layer}_P${item.pointerIndex}` : `angle_${item.beamIndex}_${item.holeIndex}_L${item.layer}`}">${Math.round(item.angle)}°</span>
+                                <span class="gear-stat-value" id="${item.isVirtual ? `angle_pointer_${item.beamIndex}_${item.holeIndex}_L${item.layer}_P${item.pointerIndex}` : `angle_${item.beamIndex}_${item.holeIndex}_L${item.layer}`}">${Math.round(normalizeModulo(item.angle, 360)) % 360}°</span>
                             </div>
                         </div>
                     </div>
